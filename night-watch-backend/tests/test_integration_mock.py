@@ -53,3 +53,50 @@ def test_engine_exception_falls_back_to_default_not_500():
             s, b = await post(c, transfer(sid, 2, amount=1000))
             assert s == 200 and b["decision"] == "APPROVE" and b["balance_after"] == 99000
     run(go())
+
+
+def test_real_engine_operator_edge_cases():
+    from rule_engine import compile_rules, evaluate_rules
+    rules = [
+        {"id": "R-NOT", "priority": 10, "enabled": True,
+         "text": "If it is not the case that the amount is at least 100 Taka, approve it with no fraud reason, and keep checking the rest."},
+        {"id": "R-LIST", "priority": 20, "enabled": True,
+         "text": 'If the rail is one of "NPSB", "RTGS", decline it as mule activity, and keep checking the rest.'},
+        {"id": "R-CONTAIN", "priority": 30, "enabled": True,
+         "text": 'If the memo contains any of these, ignoring case: "cash", "urgent", hold it as social engineering scam, and keep checking the rest.'},
+        {"id": "R-AGE", "priority": 40, "enabled": True,
+         "text": "If the customer is aged 60 or more, hold it as dormant reactivation, and keep checking the rest."},
+        {"id": "R-BAL", "priority": 50, "enabled": True,
+         "text": "If the account balance is no more than 5000 Taka, decline it as mule activity, and do not check any further rules."},
+    ]
+    compiled = compile_rules({"version": "EDGE", "default": {"decision": "APPROVE", "reason": "NONE"},
+                              "rules": rules})
+    event = {"amount": 50, "rail": "RTGS", "memo": "URGENT payment",
+             "customer": {"age_band": "60+"}, "account_id": "A-1"}
+    result = evaluate_rules(event, {"account.balance": 4000}, compiled)
+    assert result["decision"] == "DECLINE"
+    assert set(result["reason_codes"]) == {"MULE_ACTIVITY", "DORMANT_REACTIVATION",
+                                           "SOCIAL_ENGINEERING_SCAM"}
+    assert result["matched_rules"] == ["R-NOT", "R-LIST", "R-CONTAIN", "R-AGE", "R-BAL"]
+
+
+def test_real_engine_decline_has_priority_over_hold_and_approve():
+    from rule_engine import evaluate_rules
+    compiled = {
+        "default": {"decision": "APPROVE", "reason": "NONE"},
+        "rules": [
+            {"id": "H", "priority": 10,
+             "when": {"fact": "event.amount", "op": "gte", "value": 1000},
+             "then": {"decision": "HOLD", "reason": "ACCOUNT_TAKEOVER", "freeze": False},
+             "stop": False},
+            {"id": "D", "priority": 20,
+             "when": {"fact": "event.amount", "op": "gte", "value": 2000},
+             "then": {"decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": True},
+             "stop": False},
+        ],
+    }
+    result = evaluate_rules({"amount": 2500}, {}, compiled)
+    assert result["decision"] == "DECLINE"
+    assert result["reason_codes"] == ["ACCOUNT_TAKEOVER", "MULE_ACTIVITY"]
+    assert result["matched_rules"] == ["H", "D"]
+    assert result["freeze"] is True

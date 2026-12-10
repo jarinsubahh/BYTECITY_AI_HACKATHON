@@ -178,7 +178,7 @@ def v_config(d):
 
 # --------------------------------------------------------- per-type checks
 def _t_analyst(d):
-    need_int(d, "ref_seq")
+    need_int(d, "ref_seq", 1)
     need_enum(d, "verdict", VERDICTS)
 
 

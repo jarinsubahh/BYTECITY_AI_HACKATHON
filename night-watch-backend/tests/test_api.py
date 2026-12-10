@@ -54,6 +54,17 @@ def test_invalid_fields():
     sid = new_sid(); _expect(login(sid, 2, success="yes"), 400, "INVALID_FIELD")
 
 
+def test_analyst_verdict_ref_seq_must_be_positive():
+    async def go():
+        async with client() as c:
+            sid = new_sid()
+            await post(c, start(sid))
+            assert await post(c, verdict(sid, 2, 0, "LEGIT")) == (400, {"error": "INVALID_FIELD"})
+            assert await post(c, verdict(sid, 3, -1, "FRAUD")) == (400, {"error": "INVALID_FIELD"})
+            assert await post(c, verdict(sid, 4, 1.5, "LEGIT")) == (400, {"error": "INVALID_FIELD"})
+    run(go())
+
+
 def test_unknown_type_session_account():
     sid = new_sid()
     _expect(base(sid, 2, "WIRE"), 400, "UNKNOWN_TYPE")

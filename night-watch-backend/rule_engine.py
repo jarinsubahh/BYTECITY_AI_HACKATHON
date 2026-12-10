@@ -346,6 +346,10 @@ def _parse_leaf(clause: str) -> dict:
     if re.search(r"\bis not equal to\b|\bis something other than\b|\bnot equal to\b", lower):
         return {"fact": fact, "op": "neq", "value": _extract_typed_value(clause)}
 
+    # "aged 60 or more" is an enum value "60+", not numeric gte 60.
+    if fact == "event.customer.age_band" and re.search(r"aged 60 or more|60\+", lower):
+        return {"fact": "event.customer.age_band", "op": "eq", "value": "60+"}
+
     n = _extract_target_number(clause)
     if re.search(r"\bat least\b|\bor more\b|\bno fewer than\b", lower):
         return {"fact": fact, "op": "gte", "value": n}
@@ -624,7 +628,8 @@ def _facts_read(condition, out):
 
 def evaluate_rules(event, facts, compiled):
     default = compiled["default"]
-    decision = default["decision"]
+    DECISION_RANK = {"APPROVE": 0, "HOLD": 1, "DECLINE": 2}
+    matched_decisions = []
     reasons = []
     matched = []
     freeze = False
@@ -637,19 +642,22 @@ def evaluate_rules(event, facts, compiled):
     for rule in rules:
         if _condition_matches(rule["when"], event, facts):
             matched.append(rule["id"])
-            decision = rule["then"]["decision"]
+            matched_decisions.append(rule["then"]["decision"])
             r_code = rule["then"]["reason"]
             if r_code != "NONE" and r_code not in reasons:
                 reasons.append(r_code)
-            if rule["then"].get("freeze") and decision == "DECLINE":
+            if rule["then"].get("freeze") and rule["then"]["decision"] == "DECLINE":
                 freeze = True
             if rule["stop"]:
                 break
 
     if not matched:
+        decision = default["decision"]
         reasons = [default.get("reason", "NONE")]
-    elif not reasons:
-        reasons = ["NONE"]
+    else:
+        decision = max(matched_decisions, key=lambda d: DECISION_RANK[d])
+        if not reasons:
+            reasons = ["NONE"]
 
     return {
         "decision": decision,
